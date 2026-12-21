@@ -94,8 +94,8 @@ class Settings(BaseSettings):
     # sweep, and sweeps run at most every other day (the endpoint sees 2 days
     # ahead). Set false to make the checklist card purely sighting-driven.
     daily_specials_enabled: bool = True
-    # Claude-generated "did you know" cards (cards mode only). One small call
-    # per day (~1-2¢). Blank key = feature off, deck is just the stats cards.
+    # Claude-generated "did you know" cards (cards mode only). One call per
+    # day (~2-3¢, 6-8 cards). Blank key = feature off, deck is just the stats cards.
     anthropic_api_key: str = ""
     fun_facts_model: str = "claude-opus-5"
 

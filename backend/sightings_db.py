@@ -368,3 +368,105 @@ def recent_matching(days: int = 7, types: Optional[set[str]] = None,
             params,
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Deck / fun-facts helpers (all local SQL, no API calls)
+# ---------------------------------------------------------------------------
+
+def _since_iso(days: int) -> str:
+    from datetime import timedelta
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+def airline_share(days: int = 7, limit: int = 4) -> dict:
+    """Who's flying over: sightings grouped by the IATA prefix of the
+    marketing flight number (AA5023 → AA). Regional feeders therefore roll
+    up under their brand, which is what the board should show."""
+    since = _since_iso(days)
+    where = "seen_at >= ? AND flight_number IS NOT NULL AND LENGTH(flight_number) >= 3"
+    with _lock, _connect() as conn:
+        total = conn.execute(f"SELECT COUNT(*) AS n FROM sightings WHERE {where}", (since,)).fetchone()["n"]
+        rows = conn.execute(
+            f"SELECT UPPER(SUBSTR(flight_number, 1, 2)) AS airline, COUNT(*) AS n "
+            f"FROM sightings WHERE {where} GROUP BY airline ORDER BY n DESC LIMIT ?",
+            (since, limit),
+        ).fetchall()
+    total = int(total or 0)
+    return {
+        "days": days,
+        "total": total,
+        "airlines": [
+            {"airline": r["airline"], "n": int(r["n"]), "pct": round(100 * r["n"] / total) if total else 0}
+            for r in rows
+        ],
+    }
+
+
+def top_cities(days: int = 7, airport_code: str = "", limit: int = 5) -> dict:
+    """The other end of every flight seen: destination for departures,
+    origin for arrivals. Returns the top N plus the distinct count."""
+    since = _since_iso(days)
+    ap = (airport_code or "").upper()
+    other = "CASE WHEN UPPER(origin_iata) = ? THEN UPPER(destination_iata) ELSE UPPER(origin_iata) END"
+    with _lock, _connect() as conn:
+        rows = conn.execute(
+            f"SELECT {other} AS city, COUNT(*) AS n FROM sightings "
+            f"WHERE seen_at >= ? AND origin_iata IS NOT NULL AND destination_iata IS NOT NULL "
+            f"AND city IS NOT NULL AND city != '' AND city != ? "
+            f"GROUP BY city ORDER BY n DESC LIMIT ?",
+            (ap, since, ap, limit),
+        ).fetchall()
+        distinct = conn.execute(
+            f"SELECT COUNT(DISTINCT {other}) AS n FROM sightings "
+            f"WHERE seen_at >= ? AND origin_iata IS NOT NULL AND destination_iata IS NOT NULL "
+            f"AND ({other}) != ?",
+            (ap, since, ap, ap),
+        ).fetchone()["n"]
+    return {"days": days, "distinct": int(distinct or 0), "cities": [{"iata": r["city"], "n": int(r["n"])} for r in rows]}
+
+
+def debut_tails(days: int = 7, limit: int = 5) -> dict:
+    """Tails whose FIRST-EVER sighting falls inside the window — the new
+    faces. Returns the count plus the most recent few with type."""
+    since = _since_iso(days)
+    with _lock, _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT registration, MIN(seen_at) AS first_seen, MAX(aircraft_type) AS aircraft_type,
+                   COUNT(*) AS n
+            FROM sightings
+            WHERE registration IS NOT NULL AND registration != ''
+            GROUP BY registration
+            HAVING first_seen >= ?
+            ORDER BY first_seen DESC
+            """,
+            (since,),
+        ).fetchall()
+    return {"days": days, "count": len(rows), "examples": [dict(r) for r in rows[:limit]]}
+
+
+def registrations_seen(days: int = 7) -> list[str]:
+    """Distinct tails seen in the window (for registry joins, e.g. oldest airframe)."""
+    since = _since_iso(days)
+    with _lock, _connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT UPPER(registration) AS r FROM sightings "
+            "WHERE seen_at >= ? AND registration IS NOT NULL AND registration != ''",
+            (since,),
+        ).fetchall()
+    return [r["r"] for r in rows]
+
+
+def busiest_hours_alltime(limit: int = 3) -> list[dict]:
+    """Which local hours see the most traffic across the whole history."""
+    with _lock, _connect() as conn:
+        rows = conn.execute("SELECT seen_at FROM sightings").fetchall()
+    counts = [0] * 24
+    for r in rows:
+        try:
+            counts[datetime.fromisoformat(r["seen_at"].replace("Z", "+00:00")).astimezone(_LOCAL_TZ).hour] += 1
+        except Exception:
+            continue
+    order = sorted(range(24), key=lambda h: counts[h], reverse=True)
+    return [{"hour": h, "n": counts[h]} for h in order[:limit] if counts[h]]

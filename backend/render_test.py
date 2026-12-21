@@ -34,7 +34,17 @@ def _card_scenarios() -> list[tuple[str, list[list[int]]]]:
     week = [{"date": f"2026-08-{d}", "total_flights": n} for d, n in
             (("17", 298), ("18", 341), ("19", 375), ("20", 330), ("21", 375), ("22", 321), ("23", 324))]
     sun = sun_times.sun_times(today, 38.8521, -77.0402, "America/New_York")
-    fact = {"title": "THE 757 CLUB", "lines": ["ONLY BOEING NARROWBODY", "RATED FOR ETOPS 180", "DCA SEES ONE A DAY"]}
+    fact = {"title": "THE 757 CLUB", "lines": ["THE ONLY BOEING", "NARROWBODY WITH ETOPS", "DCA SEES ONE A DAY"], "color": "green", "kind": "aircraft"}
+    share = {"days": 7, "total": 674, "airlines": [
+        {"airline": "AA", "n": 396, "pct": 59}, {"airline": "DL", "n": 75, "pct": 11},
+        {"airline": "WN", "n": 72, "pct": 11}, {"airline": "UA", "n": 50, "pct": 7}]}
+    cities = {"days": 7, "distinct": 81, "cities": [{"iata": "ATL", "n": 31}, {"iata": "ORD", "n": 28}, {"iata": "BOS", "n": 27}]}
+    faces = {"days": 7, "count": 23, "examples": [
+        {"registration": "N554NN", "aircraft_type": "CRJ9"}, {"registration": "N928WN", "aircraft_type": "B737"},
+        {"registration": "N843UA", "aircraft_type": "A319"}]}
+    frames = {"days": 7, "with_year": 61,
+              "oldest": [{"registration": "N514AE", "year_built": 2003, "typecode": "CRJ7", "model": "CL-600-2C10"}],
+              "newest": [{"registration": "N3251J", "year_built": 2024, "typecode": "BCS3", "model": "Airbus A220-300"}]}
     custom = ["{red}" * 22, "{white}{white}{white}   WELCOME TO   {white}{white}{white}", "{blue}" * 22,
               "{white}{white} WASHINGTON, D.C. {white}{white}", "{blue}" * 22, "{red}" * 7 + " AILEOS! " + "{red}" * 6]
     return [
@@ -48,7 +58,11 @@ def _card_scenarios() -> list[tuple[str, list[list[int]]]]:
         ("CARD — goodnight (evening wrap-up)", idle_cards.render_goodnight_card(
             {"total": 312, "unique_tails": 188, "top_tail": "N33PP", "top_tail_count": 6, "sunrise": "6:31A",
              "specials_tomorrow": 1, "back_at": "8:00A"}, today, footer)),
-        ("CARD — Claude fun fact", idle_cards.render_fact_card(fact, footer)),
+        ("CARD — airlines this week (brand tiles)", idle_cards.render_airlines_card(share, footer)),
+        ("CARD — where they fly", idle_cards.render_cities_card(cities, footer)),
+        ("CARD — new faces", idle_cards.render_new_faces_card(faces, footer)),
+        ("CARD — oldest bird", idle_cards.render_airframes_card(frames, today, footer)),
+        ("CARD — Claude fun fact (colour from the fact)", idle_cards.render_fact_card(fact, footer)),
         ("CARD — custom message ({red}/{white}/{blue} tokens)", idle_cards.render_custom_card(custom)),
     ]
 

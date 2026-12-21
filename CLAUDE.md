@@ -82,9 +82,9 @@ VestaboardClient.push (vestaboard.py)
 | `daily_history.py` | End-of-day snapshots into a separate SQLite table |
 | `scheduled_profiles.py` | Time-of-day rules that override manual settings |
 | `settings_state.py` | Manual user settings (board_mode, refresh_rate, filter_mode) persisted to JSON |
-| `idle_cards.py` | **Cards mode** deck: card renderers (pure) + `build_deck()` (DB reads) + persisted rotation state |
+| `idle_cards.py` | **Cards mode** deck: card renderers (pure) + `build_deck()` (DB reads) + persisted rotation state. Stats cards: specials, yesterday, sun, hall of fame, flow, airlines (brand tiles), week, cities, new faces, oldest bird, one year ago, goodnight |
 | `daily_specials.py` | Today's-specials checklist — FA `/flights/{tail}?ident_type=registration` sweep of liveries.yaml + `airport_specials_{CODE}.yaml`, tick-off on sighting |
-| `fun_facts.py` | Claude-generated trivia cards (one Messages API call/day, cached, charset-sanitized) |
+| `fun_facts.py` | Claude-generated trivia cards (one Messages API call/day, 6-8 cards across fixed kinds with a tile colour each, cached, charset-sanitized, last week's titles fed back to avoid repeats) |
 | `custom_card.py` | User message card (`{red}` tile tokens, expiry, pin) |
 | `sun_times.py` | NOAA sunrise/sunset/golden hour, no deps |
 | `pause_state.py` | Pause-with-auto-resume state persisted to JSON |

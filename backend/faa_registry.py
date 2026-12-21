@@ -213,3 +213,29 @@ async def year_built(icao24: Optional[str], registration: Optional[str] = None) 
     """Back-compat wrapper: year manufactured, or None."""
     ident = await identity(icao24, registration)
     return ident.get("year_built") if ident else None
+
+
+def age_extremes(registrations: list[str], limit: int = 1) -> dict:
+    """Oldest and newest airframes (by build year) among the given tails.
+    Only tails with a known year count; OpenSky metadata has a year for
+    roughly a fifth of airframes, so callers should expect None."""
+    regs = sorted({(r or "").upper() for r in registrations if r})
+    if not regs:
+        return {"oldest": [], "newest": [], "with_year": 0}
+    marks = ",".join("?" * len(regs))
+    base = (
+        "SELECT registration, year_built, typecode, model, manufacturer, operator "
+        f"FROM registry WHERE UPPER(registration) IN ({marks}) AND year_built IS NOT NULL "
+    )
+    with _lock, _connect() as conn:
+        oldest = conn.execute(base + "ORDER BY year_built ASC LIMIT ?", (*regs, limit)).fetchall()
+        newest = conn.execute(base + "ORDER BY year_built DESC LIMIT ?", (*regs, limit)).fetchall()
+        with_year = conn.execute(
+            f"SELECT COUNT(*) AS n FROM registry WHERE UPPER(registration) IN ({marks}) AND year_built IS NOT NULL",
+            regs,
+        ).fetchone()
+    return {
+        "oldest": [dict(r) for r in oldest],
+        "newest": [dict(r) for r in newest],
+        "with_year": int(with_year["n"]) if with_year else 0,
+    }

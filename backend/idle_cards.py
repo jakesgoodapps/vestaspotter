@@ -16,6 +16,10 @@ Cards (each is skipped when there's nothing to say):
   hall_of_fame king tail, top type, all-time total + next milestone
   flow         runway flow inferred from the last few sightings
   week         last 7 days
+  airlines     who's flying over: top airlines by share, brand-colour tiles
+  cities       where they fly: top origins/destinations + distinct count
+  new_faces    tails making their first-ever appearance this week
+  airframes    oldest + newest airframe seen this week (registry build year)
   on_this_day  same date last year (once the history is a year old)
   goodnight    evening wrap-up: today's totals, tomorrow's sunrise, when the
                board is back — joins the deck in the last hours before quiet
@@ -40,8 +44,8 @@ from threading import Lock
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from . import custom_card, daily_history, daily_specials, fun_facts, sightings_db, sun_times
-from .airline_colors import BLUE, GREEN, ORANGE, RED, VIOLET, WHITE, YELLOW
+from . import custom_card, custom_data, daily_history, daily_specials, faa_registry, fun_facts, sightings_db, sun_times
+from .airline_colors import BLUE, GREEN, ORANGE, RED, VIOLET, WHITE, YELLOW, color_for
 from .config import settings
 from .formatter import COLS, ROWS, AirportView, blank_row, format_row_6_airport, write_text
 
@@ -311,8 +315,129 @@ def render_goodnight_card(data: dict, today: date, footer: list[int]) -> list[li
     return _pad(rows, footer)
 
 
+_FACT_COLORS = {
+    "red": RED, "orange": ORANGE, "yellow": YELLOW, "green": GREEN,
+    "blue": BLUE, "violet": VIOLET, "purple": VIOLET, "white": WHITE,
+}
+
+# IATA → short city for the "where they fly" card. Anything not listed
+# just shows its code, which is still legible to a spotter.
+_CITY_NAMES = {
+    "ATL": "ATLANTA", "ORD": "CHICAGO", "BOS": "BOSTON", "MCO": "ORLANDO", "MIA": "MIAMI",
+    "LGA": "NEW YORK", "JFK": "NEW YORK", "EWR": "NEWARK", "DFW": "DALLAS", "DAL": "DALLAS",
+    "CLT": "CHARLOTTE", "DTW": "DETROIT", "MSP": "MINNEAPOLIS", "DEN": "DENVER", "LAX": "LOS ANGELES",
+    "SFO": "SAN FRAN", "SEA": "SEATTLE", "PHX": "PHOENIX", "LAS": "LAS VEGAS", "SLC": "SALT LAKE",
+    "AUS": "AUSTIN", "IAH": "HOUSTON", "HOU": "HOUSTON", "BNA": "NASHVILLE", "RDU": "RALEIGH",
+    "CVG": "CINCINNATI", "CMH": "COLUMBUS", "CLE": "CLEVELAND", "PIT": "PITTSBURGH", "IND": "INDIANAPOLIS",
+    "STL": "ST LOUIS", "MCI": "KANSAS CITY", "MKE": "MILWAUKEE", "MSY": "NEW ORLEANS", "TPA": "TAMPA",
+    "FLL": "FT LAUDERDALE", "RSW": "FT MYERS", "PBI": "WEST PALM", "JAX": "JACKSONVILLE", "SAV": "SAVANNAH",
+    "CHS": "CHARLESTON", "GSP": "GREENVILLE", "BHM": "BIRMINGHAM", "MEM": "MEMPHIS", "SDF": "LOUISVILLE",
+    "BDL": "HARTFORD", "PVD": "PROVIDENCE", "PWM": "PORTLAND ME", "BGR": "BANGOR", "BTV": "BURLINGTON",
+    "ALB": "ALBANY", "SYR": "SYRACUSE", "ROC": "ROCHESTER", "BUF": "BUFFALO", "ORF": "NORFOLK",
+    "RIC": "RICHMOND", "DJT": "DJT", "SAN": "SAN DIEGO", "PDX": "PORTLAND OR", "OKC": "OKLAHOMA CITY",
+    "TUL": "TULSA", "OMA": "OMAHA", "DSM": "DES MOINES", "MDW": "CHICAGO", "YYZ": "TORONTO", "YUL": "MONTREAL",
+    "IAD": "DULLES", "BWI": "BALTIMORE", "PHL": "PHILADELPHIA", "SRQ": "SARASOTA", "MYR": "MYRTLE BEACH",
+    "ILM": "WILMINGTON", "GSO": "GREENSBORO", "TYS": "KNOXVILLE", "CHA": "CHATTANOOGA", "HSV": "HUNTSVILLE",
+    "XNA": "NW ARKANSAS", "LIT": "LITTLE ROCK", "GRR": "GRAND RAPIDS", "DAY": "DAYTON", "LEX": "LEXINGTON",
+    "ROA": "ROANOKE", "CHO": "C'VILLE", "CRW": "CHARLESTON WV", "AVL": "ASHEVILLE", "TLH": "TALLAHASSEE",
+    "PNS": "PENSACOLA", "ECP": "PANAMA CITY", "VPS": "DESTIN", "GPT": "GULFPORT", "MOB": "MOBILE",
+}
+
+_AIRLINE_NAMES = {
+    "AA": "AMERICAN", "DL": "DELTA", "WN": "SOUTHWEST", "UA": "UNITED", "B6": "JETBLUE", "AS": "ALASKA",
+    "F9": "FRONTIER", "NK": "SPIRIT", "AC": "AIR CANADA", "G4": "ALLEGIANT", "SY": "SUN COUNTRY",
+    "MX": "BREEZE", "HA": "HAWAIIAN", "OH": "PSA", "MQ": "ENVOY", "YX": "REPUBLIC", "9E": "ENDEAVOR",
+    "OO": "SKYWEST", "PT": "PIEDMONT", "WS": "WESTJET", "PD": "PORTER",
+}
+
+
+def render_airlines_card(share: dict, footer: list[int]) -> list[list[int]]:
+    """
+    🟨AIRLINES        7 DAYS
+    🟥AA AMERICAN   396 59%
+    🟥DL DELTA       75 11%
+    🟨WN SOUTHWEST   72 11%
+    🟦UA UNITED      50  7%
+    """
+    rows = [_title_row(YELLOW, "AIRLINES", f"{share.get('days', 7)} DAYS")]
+    for a in (share.get("airlines") or [])[:4]:
+        code = (a.get("airline") or "??").upper()[:2]
+        name = _AIRLINE_NAMES.get(code, "")
+        row = blank_row()
+        row[0] = color_for(code)
+        write_text(row, 1, f"{code:<2} {name[:10]:<10}{a.get('n', 0):>4}{a.get('pct', 0):>3}%")
+        rows.append(row)
+    return _pad(rows, footer)
+
+
+def render_cities_card(data: dict, footer: list[int]) -> list[list[int]]:
+    """
+    🟧WHERE THEY FLY  7 DAYS
+     ATL ATLANTA       31X
+     ORD CHICAGO       28X
+     BOS BOSTON        27X
+     81 CITIES THIS WEEK
+    """
+    rows = [_title_row(ORANGE, "WHERE THEY FLY", f"{data.get('days', 7)} DAYS")]
+    for c in (data.get("cities") or [])[:3]:
+        code = (c.get("iata") or "???").upper()[:3]
+        name = _CITY_NAMES.get(code, "")
+        rows.append(_body(f"{code:<3} {name[:12]:<12}{str(c.get('n', 0)) + 'X':>5}"))
+    distinct = data.get("distinct") or 0
+    if distinct:
+        span = "THIS WEEK" if data.get("days", 7) == 7 else f"IN {data.get('days')} DAYS"
+        rows.append(_body(f"{distinct} CITIES {span}"))
+    return _pad(rows, footer)
+
+
+def render_new_faces_card(data: dict, footer: list[int]) -> list[list[int]]:
+    """
+    🟩NEW FACES       7 DAYS
+     23 TAILS NEVER SEEN
+     BEFORE THIS WEEK
+     NEWEST N554NN CRJ9
+     ALSO N928WN, N843UA
+    """
+    n = int(data.get("count") or 0)
+    rows = [_title_row(GREEN, "NEW FACES", f"{data.get('days', 7)} DAYS")]
+    rows.append(_body(f"{n} TAIL{'S' if n != 1 else ''} NEVER SEEN"))
+    rows.append(_body("BEFORE THIS WEEK"))
+    ex = data.get("examples") or []
+    if ex:
+        first = ex[0]
+        rows.append(_body(f"NEWEST {first.get('registration', '?')} {first.get('aircraft_type') or ''}".rstrip()))
+    others = [e.get("registration") for e in ex[1:3] if e.get("registration")]
+    if others:
+        rows.append(_body(f"ALSO {', '.join(others)}"))
+    return _pad(rows, footer)
+
+
+def render_airframes_card(data: dict, today: date, footer: list[int]) -> list[list[int]]:
+    """
+    🟧OLDEST BIRD     7 DAYS
+     N514AE  BUILT 2003
+     BOMBARDIER CRJ-700
+     23 YEARS YOUNG
+     NEWEST N3251J 2024
+    """
+    oldest = (data.get("oldest") or [None])[0]
+    newest = (data.get("newest") or [None])[0]
+    rows = [_title_row(ORANGE, "OLDEST BIRD", f"{data.get('days', 7)} DAYS")]
+    if oldest:
+        rows.append(_body(f"{oldest.get('registration', '?')}  BUILT {oldest.get('year_built')}"))
+        name = custom_data.get_aircraft_name(oldest.get("typecode")) or oldest.get("model") or oldest.get("typecode") or ""
+        if name:
+            rows.append(_body(str(name)[: COLS - 1]))
+        age = today.year - int(oldest.get("year_built") or today.year)
+        rows.append(_body(f"{age} YEARS YOUNG" if age > 0 else "FRESH OFF THE LINE"))
+    if newest and oldest and newest.get("registration") != oldest.get("registration"):
+        rows.append(_body(f"NEWEST {newest.get('registration', '?')} {newest.get('year_built')}"))
+    return _pad(rows, footer)
+
+
 def render_fact_card(fact: dict, footer: list[int]) -> list[list[int]]:
-    rows = [_title_row(YELLOW, fact["title"])]
+    color = _FACT_COLORS.get(str(fact.get("color") or "").lower(), YELLOW)
+    rows = [_title_row(color, fact["title"])]
     lines = list(fact["lines"])[:4]
     # Centre short decks vertically-ish: 1-2 lines start on row 3.
     if len(lines) <= 2:
@@ -430,6 +555,33 @@ def build_deck(airport: AirportView, now: Optional[datetime] = None) -> list[Car
             return None
         return Card("on_this_day", "One year ago", render_on_this_day_card(snap, footer))
 
+    def airlines():
+        share = sightings_db.airline_share(days=7, limit=4)
+        if share.get("total", 0) < 30 or not share.get("airlines"):
+            return None
+        return Card("airlines", "Airlines this week", render_airlines_card(share, footer))
+
+    def cities():
+        data = sightings_db.top_cities(days=7, airport_code=settings.airport_code, limit=3)
+        if len(data.get("cities") or []) < 3:
+            return None
+        return Card("cities", "Where they fly", render_cities_card(data, footer))
+
+    def new_faces():
+        data = sightings_db.debut_tails(days=7, limit=3)
+        # Only meaningful once the DB has some history; otherwise everything is "new".
+        if sightings_db.total_sightings() < 2000 or not data.get("count"):
+            return None
+        return Card("new_faces", "New faces", render_new_faces_card(data, footer))
+
+    def airframes():
+        regs = sightings_db.registrations_seen(days=7)
+        data = faa_registry.age_extremes(regs, limit=1)
+        if data.get("with_year", 0) < 5 or not data.get("oldest"):
+            return None
+        data["days"] = 7
+        return Card("airframes", "Oldest bird", render_airframes_card(data, today, footer))
+
     def flow():
         f = sightings_db.recent_flow_signal(settings.airport_code, n=3)
         if f.get("flow") in (None, "unknown"):
@@ -483,7 +635,11 @@ def build_deck(airport: AirportView, now: Optional[datetime] = None) -> list[Car
         _safe(sun, "sun"),
         _safe(hall_of_fame, "hall_of_fame"),
         _safe(flow, "flow"),
+        _safe(airlines, "airlines"),
         _safe(week, "week"),
+        _safe(cities, "cities"),
+        _safe(new_faces, "new_faces"),
+        _safe(airframes, "airframes"),
         _safe(on_this_day, "on_this_day"),
         _safe(goodnight, "goodnight"),
     ]
