@@ -11,7 +11,7 @@ the Vestaboard charset, plus a tile colour for the title row.
 
 Titles from the last week are fed back so consecutive days don't repeat.
 
-Cost: one call, ~4k input / ~1.5k output tokens on claude-opus-5 ≈ 2-3¢/day.
+Cost: one call, ~4k input / ~2k output tokens on claude-opus-5-5 ≈ 2-5¢/day.
 Facts are cached in data/fun_facts.json so restarts never re-bill; a failed
 attempt backs off for an hour.
 
@@ -312,7 +312,10 @@ async def _call_claude(context: dict) -> tuple[list[dict], dict]:
         max_tokens=4000,
         system=_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_msg}],
-        output_config={"format": {"type": "json_schema", "schema": _SCHEMA}},
+        # Opus 5.5: thinking is always on; effort is the quality knob. High
+        # effort buys more careful fact-checking against the snapshot, which
+        # is exactly where cheap cards go wrong.
+        output_config={"format": {"type": "json_schema", "schema": _SCHEMA}, "effort": "high"},
     )
     try:
         # Server-side refusal fallback: if the primary model declines, the API

@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     # Claude-generated "did you know" cards (cards mode only). One call per
     # day (~2-3¢, 6-8 cards). Blank key = feature off, deck is just the stats cards.
     anthropic_api_key: str = ""
-    fun_facts_model: str = "claude-opus-5"
+    fun_facts_model: str = "claude-opus-5-5"
 
     # ---- POTUS detector (opt-in; DC-only) ----
     # When enabled, watches for a Park Police helicopter doing orbital laps
