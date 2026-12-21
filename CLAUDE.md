@@ -85,6 +85,7 @@ VestaboardClient.push (vestaboard.py)
 | `idle_cards.py` | **Cards mode** deck: card renderers (pure) + `build_deck()` (DB reads) + persisted rotation state. Stats cards: specials, yesterday, sun, hall of fame, flow, airlines (brand tiles), week, cities, new faces, oldest bird, one year ago, goodnight |
 | `daily_specials.py` | Today's-specials checklist — FA `/flights/{tail}?ident_type=registration` sweep of liveries.yaml + `airport_specials_{CODE}.yaml`, tick-off on sighting |
 | `fun_facts.py` | Claude-generated trivia cards (one Messages API call/day, 6-8 cards across fixed kinds with a tile colour each, cached, charset-sanitized, last week's titles fed back to avoid repeats) |
+| `plane_dossier.py` | Per-airframe facts: first sighting of a tail → Claude (web search, structured output) writes 3 ≤15-char tags + a 4-line card about that exact airplane; cached forever in `dossiers.db`. Surfaces: live card row 5 tag; a follow-up 15s after any flight card (`dossier_followup`: `split` keeps rows 1-3 and flips rows 4-6 to the story, `card` is a full card); cards-mode linger card |
 | `custom_card.py` | User message card (`{red}` tile tokens, expiry, pin) |
 | `sun_times.py` | NOAA sunrise/sunset/golden hour, no deps |
 | `pause_state.py` | Pause-with-auto-resume state persisted to JSON |
@@ -116,7 +117,11 @@ User-facing dashboard at `/` (full controls) and `/live` (read-only guest view).
 | GET | `/api/cost` | Monthly FA spend estimate |
 | GET | `/api/history` | Recent daily snapshots |
 | GET | `/api/helicopters` | Helicopter-specific stats |
-| GET/POST | `/api/settings` | Get/update manual settings (board_mode, refresh_rate, filter_mode) |
+| GET/POST | `/api/settings` | Get/update manual settings (board_mode, refresh_rate, filter_mode, live_fact_row, dossier_followup=off|card|split, cards_dossier_card) |
+| GET | `/api/dossier/stats`, `/api/dossier/current`, `/api/dossier/{reg}` | Plane dossier status / the overhead plane's dossier / one tail |
+| POST | `/api/dossier/generate?registration=&force=` | Generate (blocks 10-30s); defaults to the plane overhead |
+| POST | `/api/dossier/push?registration=&mode=card|split` | Push a dossier now (full card, or split frame over the current rows 1-3) |
+| POST | `/api/dossier/prewarm?n=25` | Generate for the most-seen tails lacking one, within the daily budget |
 | GET | `/api/idle` | Cards mode bundle: mode, timers, today's deck (with matrices), specials, facts, custom card |
 | POST | `/api/idle/next` | Advance the deck and push now (any mode) |
 | POST | `/api/idle/refresh` | Re-pull FA specials + Claude facts (`?regenerate_facts=true` forces a new Claude call) |
@@ -179,6 +184,21 @@ Network-backed card sources (FA specials sweep, Claude facts) refresh lazily
 inside `push_next_card()` — at most hourly, no separate loop — and are
 heavily guarded (one sweep per day, covered-through date, 1h backoff).
 
+**Plane dossiers are generated off the push path.** `plane_dossier.ensure_background()`
+fires an asyncio task from the poll loop the first time a tail is seen; the
+Claude call (Opus 5.5, web search `max_uses=2`, JSON-schema output) takes
+10-30s, so the board never waits on it. The first flyover shows the plain
+type row; from the next poll on, `to_aircraft_view` picks a dossier tag for
+row 5 (rotating by sighting count), `_push_aircraft` spawns a timer task
+that fires `dossier_frame_delay_s` later and — if that plane is still on the
+board — pushes the follow-up (`settings_state.dossier_followup`: `split`
+keeps rows 1-3 and flips rows 4-6 to three dossier lines led by the airline
+tile; `card` is the full dossier card), and cards mode shows the interrupting special's card during the linger
+window (`IdleState.interrupt_registration` / `dossier_shown_for`).
+`last_render_kind == "dossier"` is its own frame kind so the deck knows to
+take the board back. `dossier_daily_budget` caps generations per local day;
+failures back off 24h; `/api/dossier/prewarm` fills in the frequent flyers.
+
 **POTUS detector is geometric only.** Watches for any helicopter doing
 circular laps around the configured `POTUS_ORBIT_CENTER_LAT/LON`, then
 cross-references factba.se to distinguish real POTUS movements from routine
@@ -206,6 +226,7 @@ The directory is gitignored so you won't see it in a fresh clone — it's create
 ```
 {data_dir}/
 ├── sightings.db              # every aircraft we've pushed (or attempted to)
+├── dossiers.db               # per-airframe Claude facts (tags + card lines), forever
 ├── registry.db               # icao24 → registration/type/year/owner (OpenSky metadata, forever)
 ├── local_cache.db            # route cache (callsign → origin/dest) + FA type descriptions
 ├── fa_usage.db               # one row per FA API call

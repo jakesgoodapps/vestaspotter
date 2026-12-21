@@ -28,9 +28,10 @@ from datetime import datetime, time as dtime
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from . import board_state, city_lookup, daily_history, daily_specials, followed_flight, fun_facts, idle_cards, pause_state, potus_detector, potus_schedule, scheduled_profiles, settings_state, turbulence, watch_list
+from . import board_state, city_lookup, daily_history, daily_specials, faa_registry, followed_flight, fun_facts, idle_cards, pause_state, plane_dossier, potus_detector, potus_schedule, scheduled_profiles, settings_state, sightings_db, turbulence, watch_list
 from .config import settings
 from .data_pipeline import to_aircraft_view, to_airport_view
+from .airline_colors import color_for
 from .enrichment import FlightEnricher
 from .formatter import format_board, format_followed_flight_board, format_no_traffic_board, format_potus_confirmed_board, format_potus_imminent_board, render_ascii
 from .models import EnrichedAircraft
@@ -75,7 +76,6 @@ class SpotterState:
     # needs to take the board back (after POTUS, a followed flight, a mode
     # switch, or a special flyover's linger window).
     last_render_kind: str = "aircraft"
-
     def __init__(self) -> None:
         self.idle: idle_cards.IdleState = idle_cards.IdleState()
 
@@ -195,6 +195,7 @@ async def _tick(
         # delay) only happens for the plane we're actually about to render.
         enriched = await enricher.enrich(primary, live=False)
         state.current_overhead = enriched
+        plane_dossier.ensure_background(enriched)
 
         # Push if this is a different aircraft from what's on the board,
         # OR if last push was the no-traffic screen,
@@ -273,6 +274,79 @@ async def _push_aircraft(
         f"({view.origin_iata}>>{view.destination_iata}) "
         f"tail={view.tail_number}"
     )
+    mode = settings_state.dossier_followup()
+    if mode != "off" and plane_dossier.get(enriched.registration):
+        asyncio.create_task(_dossier_followup(state, enriched, board, mode, matrix))
+    return True
+
+
+async def _dossier_followup(
+    state: SpotterState,
+    enriched: EnrichedAircraft,
+    board: VestaboardClient,
+    mode: str,
+    flight_matrix: list[list[int]],
+) -> None:
+    """Wait for the flight card to settle, then — if that plane is still what
+    the board shows — push its story: a full dossier card ('card') or the
+    split frame that keeps rows 1-3 and flips rows 4-6 ('split')."""
+    try:
+        await asyncio.sleep(settings.dossier_frame_delay_s)
+        if state.last_pushed_icao24 != enriched.icao24 or state.last_render_kind != "aircraft":
+            return
+        if pause_state.is_paused():
+            return
+        if mode == "card":
+            await _push_dossier_card(state, enriched.registration, board, ac=enriched)
+            return
+        dossier = plane_dossier.get(enriched.registration)
+        if not dossier:
+            return
+        matrix = idle_cards.render_split_dossier_frame(flight_matrix, dossier, color_for(enriched.airline_iata))
+        await board.push(matrix)
+        state.last_push_ts = time.time()
+        state.last_render_matrix = matrix
+        state.last_render_kind = "dossier"
+        board_state.save(matrix, enriched.icao24, False, kind="dossier")
+        print(f"pushed split dossier frame for {enriched.registration} (rows 4-6)")
+    except Exception as e:
+        print(f"dossier follow-up failed: {e}")
+
+
+async def _push_dossier_card(
+    state: SpotterState,
+    registration: Optional[str],
+    board: VestaboardClient,
+    ac: Optional[EnrichedAircraft] = None,
+) -> bool:
+    """Push the per-airframe dossier card for a tail (plane_dossier.py).
+    Leaves last_pushed_icao24 alone so the same plane doesn't re-trigger a
+    flight-card push; the heartbeat or the next plane takes the board back."""
+    dossier = plane_dossier.get(registration)
+    if not dossier:
+        return False
+    reg = (registration or "").upper()
+    count, first, _last = sightings_db.get_stats(reg)
+    ident = None
+    if not ac or (ac.registration or "").upper() != reg:
+        ident = faa_registry.lookup_by_registration(reg)
+    meta = {
+        "registration": reg,
+        "type_code": (ac and ac.aircraft_type) or (ident and ident.get("typecode")),
+        "year_built": (ac and ac.year_built) or (ident and ident.get("year_built")),
+        "airline_iata": ac and ac.airline_iata,
+        "seen_count": count,
+        "first_seen": first.astimezone(_LOCAL_TZ).date() if first else None,
+        "is_king": count > 1 and count >= sightings_db.max_sighting_count(),
+    }
+    today = datetime.now(_LOCAL_TZ).date()
+    matrix = idle_cards.render_dossier_card(dossier, meta, today)
+    await board.push(matrix)
+    state.last_push_ts = time.time()
+    state.last_render_matrix = matrix
+    state.last_render_kind = "dossier"
+    board_state.save(matrix, state.last_pushed_icao24, False, kind="dossier")
+    print(f"pushed dossier card for {reg} ({len(dossier.get('lines') or [])} lines)")
     return True
 
 
@@ -305,6 +379,7 @@ async def _tick_cards(
         is_predicted = getattr(primary, "_is_predicted", False)
         enriched = await enricher.enrich(primary, live=False)
         state.current_overhead = enriched
+        plane_dossier.ensure_background(enriched)
         is_special = bool(enriched.is_rare or enriched.livery_name)
         is_vip = watch_list.contains(enriched.registration)
         if is_special or is_vip:
@@ -321,6 +396,9 @@ async def _tick_cards(
                 state.current_overhead = enriched
                 if not await _push_aircraft(state, enriched, enricher, board):
                     return
+                idle.interrupt_icao24 = enriched.icao24
+                idle.interrupt_registration = enriched.registration
+                idle.dossier_shown_for = None
             # Keep extending the window while the plane is still in view.
             idle.interrupt_until = now + linger
             idle_cards.save_state(idle)
@@ -330,6 +408,15 @@ async def _tick_cards(
         state.current_overhead = None
 
     if now < idle.interrupt_until:
+        # The special has left view (or an ordinary plane replaced it). If we
+        # have its dossier and haven't shown it, it fills the linger window.
+        reg = idle.interrupt_registration
+        if (settings_state.flag("cards_dossier_card") and reg and idle.dossier_shown_for != reg
+                and state.last_render_kind == "aircraft" and plane_dossier.get(reg)):
+            if await _push_dossier_card(state, reg, board, ac=None):
+                idle.dossier_shown_for = reg
+                idle_cards.save_state(idle)
+                return
         print(f"cards mode: special lingering, deck resumes in {int(idle.interrupt_until - now)}s")
         return
 

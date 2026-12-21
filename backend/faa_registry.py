@@ -109,6 +109,34 @@ def lookup(icao24: Optional[str]) -> Optional[dict]:
     return _row_to_identity(row) if row else None
 
 
+def lookup_by_registration(registration: Optional[str]) -> Optional[dict]:
+    """Identity by tail number (SQLite-only). None if we've never seen it."""
+    if not registration:
+        return None
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM registry WHERE UPPER(registration) = ? ORDER BY checked_at DESC LIMIT 1",
+            (registration.upper().strip(),),
+        ).fetchone()
+    return _row_to_identity(row) if row else None
+
+
+def raw_metadata(icao24: Optional[str]) -> Optional[dict]:
+    """The full OpenSky metadata blob we cached (serial number, engines,
+    registration dates…) — richer than the summary columns."""
+    if not icao24:
+        return None
+    with _lock, _connect() as conn:
+        row = conn.execute("SELECT raw_json FROM registry WHERE icao24 = ?", (icao24.lower().strip(),)).fetchone()
+    if not row or not row["raw_json"]:
+        return None
+    try:
+        data = json.loads(row["raw_json"])
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
 def count() -> int:
     with _lock, _connect() as conn:
         return int(conn.execute("SELECT COUNT(*) AS n FROM registry WHERE registration IS NOT NULL").fetchone()["n"])

@@ -141,6 +141,12 @@
   .board.mini { padding: 4px; gap: 1px; max-width: 100%; border-radius: 4px; box-shadow: none; }
   .board.mini .cell .char { font-size: clamp(5px, 0.8vw, 8px); }
   .idle-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .now-dossier { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .now-dossier .label { color: var(--text-dim); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; }
+  .dossier-tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  .dossier-tags span { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; font-family: ui-monospace, monospace; font-size: 11px; }
+  .dossier-lines { font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; white-space: pre-line; }
+  .dossier-lines.pending { color: var(--text-dim); font-style: italic; }
   .specials-row { display: grid; grid-template-columns: 22px 1fr auto auto; gap: 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.04); font-family: ui-monospace, monospace; font-size: 12px; }
   .specials-row:last-child { border-bottom: none; }
   .specials-row .tick { width: 16px; height: 16px; border-radius: 3px; background: var(--tile-white); cursor: pointer; }
@@ -317,6 +323,11 @@
       <div class="value" id="now-aircraft">—</div>
       <div class="sub" id="now-tail">—</div>
     </div>
+  </div>
+  <div class="now-dossier" id="now-dossier" style="display:none">
+    <div class="label">Plane dossier</div>
+    <div class="dossier-tags" id="now-dossier-tags"></div>
+    <div class="dossier-lines" id="now-dossier-lines"></div>
   </div>
 </div>
 
@@ -514,6 +525,26 @@
     </div>
     <div class="setting-hint" id="hint-filter">"Special" = rare aircraft (757, 747, military) or known custom liveries.</div>
   </div>
+  <div class="setting-row" id="row-dossier">
+    <div class="setting-label">Plane Dossiers <span style="font-weight:400; text-transform:none; letter-spacing:0">(Claude facts about the exact airframe)</span></div>
+    <div class="chips" id="chips-dossier">
+      <button class="chip" data-flag="live_fact_row" onclick="toggleFlag('live_fact_row')" title="Live card row 5 shows TYPE + a dossier tag instead of the long type name">Fact row</button>
+      <button class="chip" data-flag="cards_dossier_card" onclick="toggleFlag('cards_dossier_card')" title="Cards mode: a special's dossier card fills the linger window after it leaves view">Cards linger</button>
+    </div>
+    <div class="setting-label" style="margin-top: 8px;">Follow-up <span style="font-weight:400; text-transform:none; letter-spacing:0">(15s after the flight card)</span></div>
+    <div class="chips" id="chips-followup">
+      <button class="chip" data-df="off" onclick="setFollowup('off')">Off</button>
+      <button class="chip" data-df="card" onclick="setFollowup('card')" title="A full dossier card replaces the flight card">Full card</button>
+      <button class="chip" data-df="split" onclick="setFollowup('split')" title="Rows 1-3 stay, rows 4-6 flip to the plane's story — 1.5 boards per plane">Split ⚡ extreme</button>
+    </div>
+    <div class="controls" style="margin-top: 8px;">
+      <button onclick="dossierPush('split')">Push split now</button>
+      <button onclick="dossierPush('card')">Push card now</button>
+      <button onclick="dossierGenerate()" title="Claude call with web search, ~2-4¢, 10-30s">Generate for current</button>
+      <button onclick="dossierPrewarm()" title="Most-seen tails without a dossier, within today's budget">Pre-warm top 15</button>
+    </div>
+    <div class="setting-hint" id="hint-dossier">Loading…</div>
+  </div>
 </div>
 
 <!-- Idle deck -->
@@ -699,7 +730,25 @@ async function refresh() {
       } else if (addCurrentBtn) {
         addCurrentBtn.style.display = 'none';
       }
+      const dw = document.getElementById('now-dossier');
+      const dl = document.getElementById('now-dossier-lines');
+      const dt = document.getElementById('now-dossier-tags');
+      if (o.registration) {
+        dw.style.display = 'block';
+        if (o.dossier) {
+          dt.innerHTML = (o.dossier.tags || []).map(t => `<span>${t}</span>`).join('');
+          dl.classList.remove('pending');
+          dl.textContent = (o.dossier.lines || []).join('\n');
+        } else {
+          dt.innerHTML = '';
+          dl.classList.add('pending');
+          dl.textContent = 'No dossier yet — generating in the background on first sighting.';
+        }
+      } else {
+        dw.style.display = 'none';
+      }
     } else {
+      document.getElementById('now-dossier').style.display = 'none';
       document.getElementById('now-flight').textContent = '—';
       document.getElementById('now-route').textContent = 'No traffic in view';
       document.getElementById('now-aircraft').textContent = '—';
@@ -785,6 +834,12 @@ async function refresh() {
       const cardsOn = bm === 'cards';
       document.getElementById('row-refresh').classList.toggle('muted', cardsOn);
       document.getElementById('row-filter').classList.toggle('muted', cardsOn);
+      document.querySelectorAll('#chips-dossier .chip').forEach(b => {
+        b.classList.toggle('active', !!d.user_settings[b.dataset.flag]);
+      });
+      document.querySelectorAll('#chips-followup .chip').forEach(b => {
+        b.classList.toggle('active', b.dataset.df === (d.user_settings.dossier_followup || 'split'));
+      });
     }
 
   } catch (e) {
@@ -1026,6 +1081,62 @@ async function setFilterMode(fm) {
     refresh();
   } catch (e) { alert('Failed: ' + e.message); }
 }
+let _flags = {};
+async function toggleFlag(name) {
+  const btn = document.querySelector(`#chips-dossier .chip[data-flag="${name}"]`);
+  const next = !(btn && btn.classList.contains('active'));
+  try {
+    await fetch(`/api/settings?${name}=${next}`, { method: 'POST' });
+    refresh();
+  } catch (e) { alert('Failed: ' + e.message); }
+}
+async function loadDossierStats() {
+  try {
+    const r = await fetch('/api/dossier/stats', { cache: 'no-store' });
+    const s = await r.json();
+    const el = document.getElementById('hint-dossier');
+    if (!el) return;
+    if (!s.enabled) { el.textContent = 'Off — set ANTHROPIC_API_KEY (and ENABLE_PLANE_DOSSIERS) to turn on.'; return; }
+    el.textContent = `${s.cached} airframes on file · ${s.attempted_today}/${s.budget_per_day} generated today · ${s.model}${s.web_search ? ' + web search' : ''}`
+      + (s.in_flight.length ? ` · writing ${s.in_flight.join(', ')}…` : '')
+      + (s.last_error ? ` · ⚠ ${s.last_error}` : '');
+  } catch (e) {}
+}
+async function setFollowup(mode) {
+  try {
+    await fetch(`/api/settings?dossier_followup=${mode}`, { method: 'POST' });
+    refresh();
+  } catch (e) { alert('Failed: ' + e.message); }
+}
+async function dossierPush(mode) {
+  try {
+    const r = await fetch(`/api/dossier/push?mode=${mode || 'card'}`, { method: 'POST' });
+    const d = await r.json();
+    if (!d.pushed) alert(d.error || 'Nothing pushed.');
+    refresh();
+  } catch (e) { alert('Failed: ' + e.message); }
+}
+async function dossierGenerate() {
+  const el = document.getElementById('hint-dossier');
+  el.textContent = 'Asking Claude about this airframe (with web search)…';
+  try {
+    const r = await fetch('/api/dossier/generate?force=true', { method: 'POST' });
+    const d = await r.json();
+    if (d.error) alert(d.error);
+    else if (!d.dossier) alert('Generation failed — see the hint line for the error.');
+    refresh(); loadDossierStats();
+  } catch (e) { alert('Failed: ' + e.message); }
+}
+async function dossierPrewarm() {
+  const el = document.getElementById('hint-dossier');
+  el.textContent = 'Pre-warming the most-seen tails… this takes a few minutes.';
+  try {
+    const r = await fetch('/api/dossier/prewarm?n=15', { method: 'POST' });
+    const d = await r.json();
+    el.textContent = `Pre-warm done: ${d.generated} generated, ${d.skipped} skipped.`;
+    setTimeout(loadDossierStats, 4000);
+  } catch (e) { alert('Failed: ' + e.message); }
+}
 async function setBoardMode(bm) {
   try {
     await fetch(`/api/settings?board_mode=${bm}`, { method: 'POST' });
@@ -1229,6 +1340,7 @@ async function doResume() {
 }
 
 async function refreshSlow() {
+  loadDossierStats();
   // Lower-frequency data: feed, types, heatmap, cost. Polled every 30s instead of 5s.
   try {
     const [recent, types, heat, cost] = await Promise.all([

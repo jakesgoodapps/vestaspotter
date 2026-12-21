@@ -98,6 +98,19 @@ class Settings(BaseSettings):
     # day (~2-3¢, 6-8 cards). Blank key = feature off, deck is just the stats cards.
     anthropic_api_key: str = ""
     fun_facts_model: str = "claude-opus-5-5"
+    # Let the daily facts call verify lore/aircraft claims with web search
+    # (a few extra cents a day). Off = model knowledge only.
+    fun_facts_web_search: bool = True
+
+    # ---- Plane dossiers (per-airframe facts, see plane_dossier.py) ----
+    # First time a tail flies by, Claude writes 3 tags + a 4-line card about
+    # that specific airplane, verified with web search, cached forever.
+    # Roughly 2-4¢ per new tail; the daily budget caps spend.
+    enable_plane_dossiers: bool = True
+    dossier_model: str = "claude-opus-5-5"
+    dossier_web_search: bool = True
+    dossier_daily_budget: int = 40          # max generations per local day
+    dossier_frame_delay_s: int = 15         # follow-up (split/card) this long after the flight card lands
 
     # ---- POTUS detector (opt-in; DC-only) ----
     # When enabled, watches for a Park Police helicopter doing orbital laps

@@ -25,6 +25,10 @@ Cards (each is skipped when there's nothing to say):
                board is back — joins the deck in the last hours before quiet
                hours and is always the final card before the board sleeps
 
+Not in the deck but rendered here: the per-airframe dossier card
+(render_dossier_card, data from plane_dossier.py) that follows a special's
+flyover in cards mode and the flight card in live mode.
+
 Renderers are pure functions of plain data so `python -m backend.render_test`
 can draw them with sample inputs. build_deck() does the DB reads.
 
@@ -95,6 +99,9 @@ class IdleState:
     last_card_id: Optional[str] = None
     last_card_date: Optional[str] = None   # local date the last card was pushed (new day → lead with specials)
     deck_size: int = 0
+    interrupt_icao24: Optional[str] = None        # the special/VIP that opened the linger window
+    interrupt_registration: Optional[str] = None
+    dossier_shown_for: Optional[str] = None       # registration whose dossier card filled the window
 
     def interrupt_remaining_s(self) -> int:
         return max(0, int(self.interrupt_until - time.time()))
@@ -433,6 +440,64 @@ def render_airframes_card(data: dict, today: date, footer: list[int]) -> list[li
     if newest and oldest and newest.get("registration") != oldest.get("registration"):
         rows.append(_body(f"NEWEST {newest.get('registration', '?')} {newest.get('year_built')}"))
     return _pad(rows, footer)
+
+
+def render_dossier_card(dossier: dict, meta: dict, today: date) -> list[list[int]]:
+    """
+    🟦N8544Z B738      2014    <- airline-colour tile, tail + type, build year
+     DELIVERED NEW TO
+     SOUTHWEST IN 2014,
+     ONE OF 500+ -800S
+     IN THE WN FLEET
+    🟨SEEN 12X SINCE JUN 5     <- our own numbers (yellow = king tail)
+
+    `meta`: registration, type_code, year_built, airline_iata, seen_count,
+    first_seen (date|None), is_king.
+    """
+    reg = (meta.get("registration") or dossier.get("registration") or "?").upper()
+    code = (meta.get("type_code") or "").upper()[:4]
+    year = meta.get("year_built")
+    title = f"{reg} {code}".strip()
+    rows = [_title_row(color_for(meta.get("airline_iata")), title, str(year) if year else "")]
+    for ln in (dossier.get("lines") or [])[:4]:
+        rows.append(_body(ln))
+    n = int(meta.get("seen_count") or 0)
+    first = meta.get("first_seen")
+    if n <= 1 or not first:
+        foot = "FIRST SIGHTING TODAY" if n <= 1 else f"SEEN {n}X FROM HERE"
+    elif isinstance(first, date) and first.year != today.year:
+        foot = f"SEEN {n}X SINCE {first.strftime('%b %Y').upper()}"
+    else:
+        foot = f"SEEN {n}X SINCE {first.strftime('%b').upper()} {first.day}"
+    footer = _title_row(YELLOW if meta.get("is_king") else WHITE, foot)
+    while len(rows) < ROWS - 1:
+        rows.append(blank_row())
+    return rows[: ROWS - 1] + [footer]
+
+
+def render_split_dossier_frame(top_rows: list[list[int]], dossier: dict, color: int) -> list[list[int]]:
+    """
+    "Extreme mode": keep the flight card's rows 1-3 exactly as pushed and
+    replace rows 4-6 with the plane's story, each row led by the airline tile.
+
+    🟦UA 1234    IAD -- DCA   <- unchanged
+    DEP  842P // 848P 🟨+6M   <- unchanged
+    ARR  945P // 950P 🟨+5M   <- unchanged
+    🟦DELIVERED APR 2004 TO   <- dossier lines 1-3
+    🟦AMERICAN EAGLE, THEN
+    🟦ENVOY, NOW FLIES PSA
+    """
+    rows = [list(r) for r in (top_rows or [])[:3]]
+    while len(rows) < 3:
+        rows.append(blank_row())
+    for ln in (dossier.get("lines") or [])[:3]:
+        row = blank_row()
+        row[0] = color
+        write_text(row, 1, ln[: COLS - 1])
+        rows.append(row)
+    while len(rows) < ROWS:
+        rows.append(blank_row())
+    return rows
 
 
 def render_fact_card(fact: dict, footer: list[int]) -> list[list[int]]:

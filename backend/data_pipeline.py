@@ -104,7 +104,22 @@ def to_aircraft_view(enriched: EnrichedAircraft) -> Optional[AircraftView]:
         rare_reason=enriched.rare_reason,
         livery_name=enriched.livery_name,
         is_king=is_king,
+        aircraft_type_code=enriched.aircraft_type,
+        fact_tag=_fact_tag(enriched, sighting_count),
     )
+
+
+def _fact_tag(enriched: EnrichedAircraft, sighting_count: int) -> Optional[str]:
+    """Per-airframe dossier tag for row 5, if the user has the fact row on
+    and we already have a dossier for this tail. Rotates with the sighting
+    count so a frequent flyer shows a different tag each pass."""
+    from . import plane_dossier, settings_state  # local import: keep this module cheap to import
+    if not enriched.registration or not settings_state.flag("live_fact_row"):
+        return None
+    try:
+        return plane_dossier.tag_for(enriched.registration, sighting_count)
+    except Exception:
+        return None
 
 
 _STATUS_COLOR_MAP = {

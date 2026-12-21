@@ -12,6 +12,16 @@ Three independent controls:
                   (live mode only)
   - filter_mode: which flights flap the board ('all' | 'special')
                  (live mode only — cards mode is implicitly special-only)
+  - live_fact_row: live card row 5 shows "TYPE + dossier tag" instead of
+                   the plain type name when a dossier exists
+  - dossier_followup: what follows a flight card once its dossier exists
+        'off'   → nothing
+        'card'  → a full dossier card (tail/type/year, 4 lines, seen stats)
+        'split' → "extreme mode": rows 1-3 (flight, DEP, ARR) stay put and
+                  rows 4-6 flip to three lines about that exact airplane —
+                  1.5 boards per plane for half the flaps of a full card
+  - cards_dossier_card: cards mode shows the interrupting special's dossier
+                        card during the linger window
 
 Stored as JSON in data/settings_state.json. Survives container restarts.
 """
@@ -35,10 +45,16 @@ THROTTLE_SECONDS = {
     "30min": 1800,
 }
 
+BOOL_KEYS = ("live_fact_row", "cards_dossier_card")
+VALID_DOSSIER_FOLLOWUPS = {"off", "card", "split"}
+
 DEFAULTS = {
     "board_mode": "live",
     "refresh_rate": "every_flight",
     "filter_mode": "all",
+    "live_fact_row": True,
+    "dossier_followup": "split",
+    "cards_dossier_card": True,
 }
 
 
@@ -50,11 +66,15 @@ def _read() -> dict:
             data = json.load(f)
     except Exception:
         return dict(DEFAULTS)
-    return {
+    out = {
         "board_mode": data.get("board_mode") if data.get("board_mode") in VALID_BOARD_MODES else DEFAULTS["board_mode"],
         "refresh_rate": data.get("refresh_rate") if data.get("refresh_rate") in VALID_REFRESH_RATES else DEFAULTS["refresh_rate"],
         "filter_mode": data.get("filter_mode") if data.get("filter_mode") in VALID_FILTER_MODES else DEFAULTS["filter_mode"],
     }
+    for k in BOOL_KEYS:
+        out[k] = bool(data.get(k)) if k in data else DEFAULTS[k]
+    out["dossier_followup"] = data.get("dossier_followup") if data.get("dossier_followup") in VALID_DOSSIER_FOLLOWUPS else DEFAULTS["dossier_followup"]
+    return out
 
 
 def _write(state: dict) -> None:
@@ -72,9 +92,21 @@ def update_settings(
     refresh_rate: str | None = None,
     filter_mode: str | None = None,
     board_mode: str | None = None,
+    dossier_followup: str | None = None,
+    **bools: bool | None,
 ) -> dict:
     with _lock:
         cur = _read()
+        if dossier_followup is not None:
+            if dossier_followup not in VALID_DOSSIER_FOLLOWUPS:
+                raise ValueError(f"invalid dossier_followup, must be one of {VALID_DOSSIER_FOLLOWUPS}")
+            cur["dossier_followup"] = dossier_followup
+        for k, v in bools.items():
+            if v is None:
+                continue
+            if k not in BOOL_KEYS:
+                raise ValueError(f"unknown setting {k}")
+            cur[k] = bool(v)
         if board_mode is not None:
             if board_mode not in VALID_BOARD_MODES:
                 raise ValueError(f"invalid board_mode, must be one of {VALID_BOARD_MODES}")
@@ -93,6 +125,15 @@ def update_settings(
 
 def throttle_seconds_for(refresh_rate: str) -> int:
     return THROTTLE_SECONDS.get(refresh_rate, 0)
+
+
+def dossier_followup() -> str:
+    return get_settings()["dossier_followup"]
+
+
+def flag(name: str) -> bool:
+    """One of the boolean toggles (live_fact_row / cards_dossier_card)."""
+    return bool(get_settings().get(name, DEFAULTS.get(name, False)))
 
 
 def board_mode() -> str:

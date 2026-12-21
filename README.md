@@ -40,6 +40,7 @@ ARR  945P // 950P 🟨+5M
 - **Today's specials checklist** — livery tails + curated special flights scheduled through your airport today, ⬜ pending → 🟩 seen as they fly by (one cheap FlightAware lookup per tail, every other day)
 - **Stats cards** from your own sightings DB: yesterday in review, hall of fame + next milestone, last 7 days, runway flow, sunrise/sunset/golden hour, "one year ago"
 - **Claude fun facts** (optional, `ANTHROPIC_API_KEY`) — 6-8 cards a day across airport lore, aircraft, airlines, routes and your own milestones, grounded in what you actually saw, ~2-3¢/day
+- **Plane dossiers** (optional, `ANTHROPIC_API_KEY`) — the first time a tail flies by, Claude writes facts about *that exact airframe* (verified with web search, cached forever): a tag on the live card's type row, a follow-up dossier card, and a dossier during cards-mode lingers. ~2-4¢ per new airplane, capped by `DOSSIER_DAILY_BUDGET`
 - **Stats cards** (always on) — yesterday, last 7 days, hall of fame, airline share with brand-colour tiles, where the flights go, first-time tails, oldest airframe, runway flow, sun & golden hour
 - **Custom message card** — "WELCOME TO DC, AILEOS!" with `{red}` `{white}` tile tokens; pin it to show only that
 - Rare types, liveries and watch-list tails still interrupt the deck exactly like before, then it resumes on the checklist with that plane ticked
@@ -147,7 +148,11 @@ See `.env.example` for the full annotated list. Key vars:
 | `IDLE_CADENCE_MINUTES` | Idle Cards mode: how often the deck advances (default 60) |
 | `IDLE_LINGER_MINUTES` | Idle Cards mode: how long a special flyover stays before the deck resumes (default 15) |
 | `DAILY_SPECIALS_ENABLED` | Idle Cards mode: FlightAware sweep for today's liveries / curated flights (default `true`, ~$0.005 per tail every other day) |
-| `ANTHROPIC_API_KEY` | Optional. Enables Claude-written trivia cards in Idle Cards mode (~2-3¢/day). Blank = off |
+| `ANTHROPIC_API_KEY` | Optional. Enables Claude-written trivia cards and plane dossiers (~2-5¢/day + ~3¢ per new airframe). Blank = off |
+| `ENABLE_PLANE_DOSSIERS` | Per-airframe facts on/off (default true when the key is set) |
+| `DOSSIER_DAILY_BUDGET` | Max dossier generations per day (default 40) |
+| `DOSSIER_WEB_SEARCH` | Verify airframe facts with web search (default true) |
+| `FUN_FACTS_WEB_SEARCH` | Let the daily facts call verify claims with web search (default true) |
 | `QUIET_HOURS_START/END` | Skip everything during this window (HH:MM local) |
 
 ## Architecture

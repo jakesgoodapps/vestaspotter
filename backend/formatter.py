@@ -44,6 +44,8 @@ class AircraftView:
     rare_reason: Optional[str] = None
     livery_name: Optional[str] = None
     is_king: bool = False  # tail has the highest sighting count in our DB
+    aircraft_type_code: Optional[str] = None   # ICAO type code, e.g. B738 (for the fact row)
+    fact_tag: Optional[str] = None             # ≤15-char per-airframe dossier tag (plane_dossier.py)
 
 
 @dataclass
@@ -167,6 +169,13 @@ def format_row_5_type(view: AircraftView) -> list[int]:
         bookend = YELLOW
         full_text = f"LIVERY: {view.livery_name}".upper()
         fallback_text = view.livery_name.upper()
+    elif view.fact_tag and not view.is_rare:
+        # Dossier fact row: "⬜B738 EX-ALASKA 2003⬜" — the type code stands in
+        # for the long type name so a per-airframe fact fits beside it.
+        bookend = WHITE
+        code = (view.aircraft_type_code or "").upper()[:4]
+        full_text = f"{code} {view.fact_tag}".strip().upper()
+        fallback_text = full_text
     elif view.is_rare:
         bookend = YELLOW
         rare_label = (view.rare_reason or view.aircraft_name).upper()

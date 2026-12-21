@@ -47,7 +47,18 @@ def _card_scenarios() -> list[tuple[str, list[list[int]]]]:
               "newest": [{"registration": "N3251J", "year_built": 2024, "typecode": "BCS3", "model": "Airbus A220-300"}]}
     custom = ["{red}" * 22, "{white}{white}{white}   WELCOME TO   {white}{white}{white}", "{blue}" * 22,
               "{white}{white} WASHINGTON, D.C. {white}{white}", "{blue}" * 22, "{red}" * 7 + " AILEOS! " + "{red}" * 6]
+    dossier = {"registration": "N8544Z", "tags": ["DELIVERED 2014", "1 OF 500+ -800S", "WN'S WORKHORSE"],
+               "lines": ["DELIVERED NEW TO", "SOUTHWEST IN 2014,", "ONE OF 500+ 737-800S", "IN THE WN FLEET"]}
+    dossier_meta = {"registration": "N8544Z", "type_code": "B738", "year_built": 2014, "airline_iata": "WN",
+                    "seen_count": 12, "first_seen": date(2026, 6, 5), "is_king": False}
+    fact_row = sd.normal_united()
+    fact_row.aircraft_type_code = "B738"
+    fact_row.fact_tag = "EX-CONTINENTAL"
     return [
+        ("LIVE CARD — row 5 dossier tag (type code + fact)", format_board(fact_row, sd.airport_ontime())),
+        ("CARD — plane dossier (follows the flight card)", idle_cards.render_dossier_card(dossier, dossier_meta, today)),
+        ("SPLIT FRAME — rows 1-3 kept, rows 4-6 flip to the dossier", idle_cards.render_split_dossier_frame(
+            format_board(fact_row, sd.airport_ontime()), dossier, fact_row.airline_color)),
         ("CARD — today's specials checklist", idle_cards.render_specials_card(specials, today, footer)),
         ("CARD — yesterday in review", idle_cards.render_yesterday_card(yesterday, footer)),
         ("CARD — hall of fame", idle_cards.render_hall_of_fame_card(

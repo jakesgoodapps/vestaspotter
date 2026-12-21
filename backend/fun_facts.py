@@ -48,7 +48,7 @@ _SYSTEM_PROMPT = """You write tiny cards for a Vestaboard split-flap display in 
 QUALITY BAR
 - Specific beats generic. A number, a tail, a date, a time, a place. "The CRJ-700 is a regional jet" is a bad card. "N535EA has passed this window 195 times - more than any other airframe" is a good card.
 - Surprising beats obvious. Prefer the fact a frequent flyer wouldn't know.
-- Grounded. Every card is either (a) built from the data provided, or (b) well-established, verifiable aviation / airport knowledge you are confident about. Never invent statistics, dates, records or schedules. If unsure, pick a different fact.
+- Grounded. Every card is either (a) built from the data provided, or (b) well-established, verifiable aviation / airport knowledge. When web search is available, use it to verify any lore, aircraft, airline or route claim that isn't in the snapshot before you write it; if a claim can't be verified, pick a different fact. Never invent statistics, dates, records or schedules.
 - Local. This airport, these airlines, these aircraft, these routes, this city. Use the airport's real identity (its history, runways, approaches, perimeter rules, famous views, nicknames) when the snapshot gives you the code.
 - Avoid crashes, fatalities and security incidents entirely. Keep it joyful.
 
@@ -309,7 +309,7 @@ async def _call_claude(context: dict) -> tuple[list[dict], dict]:
     )
     kwargs = dict(
         model=settings.fun_facts_model,
-        max_tokens=4000,
+        max_tokens=8000,
         system=_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_msg}],
         # Opus 5.5: thinking is always on; effort is the quality knob. High
@@ -317,6 +317,10 @@ async def _call_claude(context: dict) -> tuple[list[dict], dict]:
         # is exactly where cheap cards go wrong.
         output_config={"format": {"type": "json_schema", "schema": _SCHEMA}, "effort": "high"},
     )
+    if settings.fun_facts_web_search:
+        # Server-side web search so lore/aircraft/airline claims get checked
+        # against a source. Structured output still applies to the final text.
+        kwargs["tools"] = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 4}]
     try:
         # Server-side refusal fallback: if the primary model declines, the API
         # re-runs the request on a fallback model inside the same call.
@@ -329,12 +333,22 @@ async def _call_claude(context: dict) -> tuple[list[dict], dict]:
 
     if response.stop_reason == "refusal":
         raise RuntimeError("model declined the request")
-    text = next((b.text for b in response.content if b.type == "text"), "")
-    data = json.loads(text)
+    # With web search in play the structured JSON is the LAST text block.
+    data = None
+    for b in reversed(response.content):
+        if getattr(b, "type", "") == "text" and b.text.strip():
+            try:
+                data = json.loads(b.text)
+                break
+            except Exception:
+                continue
+    if data is None:
+        raise RuntimeError("no JSON in response")
     usage = {
         "input_tokens": getattr(response.usage, "input_tokens", None),
         "output_tokens": getattr(response.usage, "output_tokens", None),
         "model": getattr(response, "model", None),
+        "web_searches": sum(1 for b in response.content if getattr(b, "type", "") == "server_tool_use"),
     }
     return list(data.get("facts") or []), usage
 

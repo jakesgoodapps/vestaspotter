@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 
-from . import board_state, cost_tracker, custom_card, daily_history, daily_specials, faa_registry, followed_flight, fun_facts, idle_cards, local_cache, pause_state, potus_schedule, scheduled_profiles, settings_state, sightings_db, watch_list
+from . import board_state, cost_tracker, custom_card, daily_history, daily_specials, faa_registry, followed_flight, fun_facts, idle_cards, local_cache, pause_state, plane_dossier, potus_schedule, scheduled_profiles, settings_state, sightings_db, watch_list
 from .config import settings
 from .data_pipeline import to_aircraft_view, to_airport_view
 from .enrichment import FlightEnricher
@@ -22,6 +22,7 @@ from .scheduler import (
     get_detector,
     is_quiet_hours,
     push_next_card,
+    _push_dossier_card,
     refresh_idle_sources,
     start_daily_snapshot_loop,
     start_followed_flight_loop,
@@ -38,6 +39,7 @@ log = logging.getLogger("vestaspotter")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     sightings_db.init_db()
+    plane_dossier.init_db()
     faa_registry.init_db()
     cost_tracker.init_db()
     daily_history.init_db()
@@ -259,6 +261,7 @@ async def api_status():
             "aircraft_name": o.aircraft_name,
             "year_built": o.year_built,
             "seen_count": o.seen_count,
+            "dossier": plane_dossier.get(o.registration),
         }
 
     leaderboard = sightings_db.top_seen(limit=15)
@@ -298,11 +301,96 @@ async def api_get_settings():
 
 
 @app.post("/api/settings")
-async def api_update_settings(refresh_rate: str | None = None, filter_mode: str | None = None, board_mode: str | None = None):
+async def api_update_settings(
+    refresh_rate: str | None = None,
+    filter_mode: str | None = None,
+    board_mode: str | None = None,
+    live_fact_row: bool | None = None,
+    dossier_followup: str | None = None,
+    cards_dossier_card: bool | None = None,
+):
     try:
-        return settings_state.update_settings(refresh_rate=refresh_rate, filter_mode=filter_mode, board_mode=board_mode)
+        return settings_state.update_settings(
+            refresh_rate=refresh_rate, filter_mode=filter_mode, board_mode=board_mode,
+            dossier_followup=dossier_followup,
+            live_fact_row=live_fact_row, cards_dossier_card=cards_dossier_card,
+        )
     except ValueError as e:
         return {"error": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Plane dossiers (per-airframe facts)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/dossier/stats")
+async def api_dossier_stats():
+    return plane_dossier.stats()
+
+
+@app.get("/api/dossier/current")
+async def api_dossier_current():
+    """Dossier for the plane overhead right now (null if none / not yet generated)."""
+    state: SpotterState = app.state.spotter
+    o = state.current_overhead
+    reg = o.registration if o else None
+    return {"registration": reg, "dossier": plane_dossier.get(reg), "pending": bool(reg and reg.upper() in plane_dossier.stats()["in_flight"])}
+
+
+@app.get("/api/dossier/{registration}")
+async def api_dossier_get(registration: str):
+    return {"registration": registration.upper(), "dossier": plane_dossier.get(registration)}
+
+
+@app.post("/api/dossier/generate")
+async def api_dossier_generate(registration: str | None = None, force: bool = False):
+    """Generate (or regenerate with force=true) the dossier for a tail —
+    defaults to the plane overhead. Blocks for the Claude call (10-30s)."""
+    state: SpotterState = app.state.spotter
+    ac = state.current_overhead
+    reg = (registration or (ac.registration if ac else None) or "").upper()
+    if not reg:
+        return {"error": "no registration given and nothing overhead"}
+    if ac and (ac.registration or "").upper() != reg:
+        ac = None
+    d = await plane_dossier.ensure(reg, ac, force=force)
+    return {"registration": reg, "dossier": d, "stats": plane_dossier.stats()}
+
+
+@app.post("/api/dossier/push")
+async def api_dossier_push(registration: str | None = None, mode: str = "card"):
+    """Push a dossier to the board now — defaults to the plane overhead.
+    mode=card → full dossier card; mode=split → keep the current frame's
+    rows 1-3 and flip rows 4-6 to the dossier (the "extreme mode" look)."""
+    state: SpotterState = app.state.spotter
+    ac = state.current_overhead
+    reg = (registration or (ac.registration if ac else None) or "").upper()
+    if not reg:
+        return {"pushed": False, "error": "no registration given and nothing overhead"}
+    if ac and (ac.registration or "").upper() != reg:
+        ac = None
+    dossier = plane_dossier.get(reg)
+    if not dossier:
+        return {"pushed": False, "error": f"no dossier for {reg} yet — generate it first"}
+    if mode == "split":
+        from .airline_colors import color_for
+        top = state.last_render_matrix or []
+        matrix = idle_cards.render_split_dossier_frame(top, dossier, color_for(ac.airline_iata if ac else None))
+        await app.state.board.push(matrix)
+        state.last_push_ts = time.time()
+        state.last_render_matrix = matrix
+        state.last_render_kind = "dossier"
+        board_state.save(matrix, state.last_pushed_icao24, False, kind="dossier")
+        return {"pushed": True, "registration": reg, "mode": "split"}
+    ok = await _push_dossier_card(state, reg, app.state.board, ac=ac)
+    return {"pushed": ok, "registration": reg, "mode": "card"}
+
+
+@app.post("/api/dossier/prewarm")
+async def api_dossier_prewarm(n: int = 25):
+    """Generate dossiers for the most-seen tails that lack one (sequential,
+    within the daily budget). Can take several minutes — fire and come back."""
+    return await plane_dossier.prewarm(limit=max(1, min(n, 100)))
 
 
 # ---------------------------------------------------------------------------
