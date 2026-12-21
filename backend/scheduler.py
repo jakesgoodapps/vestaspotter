@@ -375,7 +375,12 @@ async def push_next_card(
     morning's first card already has today's specials + facts. Returns the
     card pushed, or None if the deck is empty / the id isn't in the deck."""
     idle = state.idle
-    await refresh_idle_sources(enricher)
+    # Only the scheduled rotation refreshes network sources. A direct push of
+    # a specific card (custom message, "push this card" button) must not sit
+    # behind the specials sweep — that's up to ~2 min of FA lookups and makes
+    # the dashboard button look dead.
+    if card_id is None:
+        await refresh_idle_sources(enricher)
     deck = await build_current_deck(enricher)
     if not deck:
         print("cards mode: deck is empty — nothing to show yet (board left as-is)")
