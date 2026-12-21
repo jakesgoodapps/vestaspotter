@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     dossier_web_search: bool = True
     dossier_daily_budget: int = 40          # max generations per local day
     dossier_frame_delay_s: int = 15         # follow-up (split/card) this long after the flight card lands
+    dossier_followup_wait_s: int = 60       # first flyover: how long the follow-up waits for the dossier being written
 
     # ---- POTUS detector (opt-in; DC-only) ----
     # When enabled, watches for a Park Police helicopter doing orbital laps

@@ -190,8 +190,9 @@ Claude call (Opus 5.5, web search `max_uses=2`, JSON-schema output) takes
 10-30s, so the board never waits on it. The first flyover shows the plain
 type row; from the next poll on, `to_aircraft_view` picks a dossier tag for
 row 5 (rotating by sighting count), `_push_aircraft` spawns a timer task
-that fires `dossier_frame_delay_s` later and — if that plane is still on the
-board — pushes the follow-up (`settings_state.dossier_followup`: `split`
+that fires `dossier_frame_delay_s` later (waiting up to `dossier_followup_wait_s`
+more if the dossier is still being written, so first flyovers get it too)
+and — if that plane is still on the board — pushes the follow-up (`settings_state.dossier_followup`: `split`
 keeps rows 1-3 and flips rows 4-6 to three dossier lines led by the airline
 tile; `card` is the full dossier card), and cards mode shows the interrupting special's card during the linger
 window (`IdleState.interrupt_registration` / `dossier_shown_for`).

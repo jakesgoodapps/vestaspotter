@@ -275,7 +275,7 @@ async def _push_aircraft(
         f"tail={view.tail_number}"
     )
     mode = settings_state.dossier_followup()
-    if mode != "off" and plane_dossier.get(enriched.registration):
+    if mode != "off" and (plane_dossier.get(enriched.registration) or plane_dossier.is_generating(enriched.registration)):
         asyncio.create_task(_dossier_followup(state, enriched, board, mode, matrix))
     return True
 
@@ -292,6 +292,14 @@ async def _dossier_followup(
     split frame that keeps rows 1-3 and flips rows 4-6 ('split')."""
     try:
         await asyncio.sleep(settings.dossier_frame_delay_s)
+        # First flyover: the dossier is usually still being written when the
+        # flight card lands. Wait for it (bounded) so first-timers get their
+        # story too, re-checking that the plane is still on the board.
+        deadline = time.time() + settings.dossier_followup_wait_s
+        while not plane_dossier.get(enriched.registration) and plane_dossier.is_generating(enriched.registration):
+            if time.time() >= deadline or state.last_pushed_icao24 != enriched.icao24 or state.last_render_kind != "aircraft":
+                return
+            await asyncio.sleep(2)
         if state.last_pushed_icao24 != enriched.icao24 or state.last_render_kind != "aircraft":
             return
         if pause_state.is_paused():

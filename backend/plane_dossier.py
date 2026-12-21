@@ -137,6 +137,10 @@ def get(registration: Optional[str]) -> Optional[dict]:
     }
 
 
+def is_generating(registration: Optional[str]) -> bool:
+    return bool(registration) and registration.upper() in _inflight
+
+
 def tag_for(registration: Optional[str], rotation: int = 0) -> Optional[str]:
     """One ≤15-char tag for the live card's row 5, rotating by `rotation`
     (we pass the sighting count so repeat visitors cycle through tags)."""
