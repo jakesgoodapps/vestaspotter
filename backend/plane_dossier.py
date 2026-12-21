@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -63,7 +64,7 @@ WHAT MAKES A GREAT DOSSIER
 - Avoid crashes, incidents, fatalities and security topics entirely.
 
 OUTPUT
-- tags: 3 short tags, each at most 15 characters, that can sit next to the type code on one board row (e.g. "EX-US AIRWAYS", "BUILT 2003 TLS", "1 OF 1050 MADE", "SEEN 230X HERE", "OLDEST 737 HERE"). Punchy, no trailing punctuation. Different angle per tag.
+- tags: 3 short tags, each at most 15 characters, that can sit next to the type code on one board row (e.g. "EX-US AIRWAYS", "BUILT 2003 TLS", "1 OF 1050 MADE", "OLDEST 737 HERE", "EX-PR-EBO"). Punchy, no trailing punctuation. Different angle per tag. Never a sighting-count tag ("SEEN 83X") - the board already shows that on the row above.
 - lines: 4 lines, each at most 21 characters, broken at word boundaries. The FIRST THREE must read as a complete thought on their own (the board often shows only those three); the fourth is a bonus line that extends it. Plain, punchy.
 - Allowed characters ONLY: letters, digits, space, and ! @ # $ ( ) - + & = ; : ' " % , . / ? °  - no emoji, asterisks, underscores, angle brackets, curly quotes or em dashes.
 - Everything is displayed in UPPERCASE; write normally and we uppercase it.
@@ -142,7 +143,7 @@ def tag_for(registration: Optional[str], rotation: int = 0) -> Optional[str]:
     d = get(registration)
     if not d or not d.get("tags"):
         return None
-    tags = d["tags"]
+    tags = [t for t in d["tags"] if not _SEEN_TAG.search(t)] or d["tags"]
     return tags[rotation % len(tags)]
 
 
@@ -220,10 +221,13 @@ def _build_context(reg: str, ac: Optional[EnrichedAircraft]) -> dict:
     return {k: v for k, v in ctx.items() if v not in (None, "", {})}
 
 
+_SEEN_TAG = re.compile(r"\bSEEN\b|\d+X\b")   # row 4 already shows the sighting count
+
+
 def _sanitize(raw: dict) -> Optional[dict]:
     from .fun_facts import sanitize_line  # same charset rules as the daily cards
     tags = [sanitize_line(str(t)) for t in (raw.get("tags") or [])]
-    tags = [t for t in tags if 0 < len(t) <= TAG_MAX][:MAX_TAGS]
+    tags = [t for t in tags if 0 < len(t) <= TAG_MAX and not _SEEN_TAG.search(t)][:MAX_TAGS]
     lines = [sanitize_line(str(ln)) for ln in (raw.get("lines") or [])]
     lines = [ln for ln in lines if 0 < len(ln) <= LINE_MAX][:MAX_LINES]
     if len(lines) < 2:
